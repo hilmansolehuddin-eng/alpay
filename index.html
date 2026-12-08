@@ -162,6 +162,16 @@ body.locked #login{display:block}
 .lcard .err{color:var(--neg);background:var(--neg-soft);border-radius:8px;padding:8px 10px;font-size:13px;text-align:left}
 .lcard .ok{color:var(--brand);font-size:13px}
 .lcard input{padding:11px 12px;font-size:15px}
+#sheetBar{margin-bottom:16px;gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.lchip{border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:6px 14px;border-radius:99px;font:600 13px var(--f);cursor:pointer}
+.lchip[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.lchip:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.fname{display:flex;gap:8px;align-items:center}
+.fname input{flex:1}
+.shchk{display:flex;gap:6px;align-items:center;font-size:13px}
+.shchk input{width:auto}
+.tl button.dim{opacity:.6}
 </style>
 
 <div id="login" role="dialog" aria-modal="true" aria-label="Masuk ALPay"><div class="lcard">
@@ -192,6 +202,7 @@ body.locked #login{display:block}
 </header>
 
 <div class="wrap"><main>
+  <div class="card" id="sheetBar"></div>
   <!-- 1. BISYAROH -->
   <section id="tab-hitung" class="sec">
     <div class="split">
@@ -220,6 +231,7 @@ body.locked #login{display:block}
       <div><h2>Laporan Keuangan</h2><p class="sub" id="lapSub"></p></div>
       <button class="btn primary" data-act="pdf-lap">Unduh laporan PDF (A4 landscape)</button>
     </div>
+    <label class="field"><span>Nama file PDF (tulis sendiri; kosongkan untuk nama otomatis)</span><div class="fname"><input id="lapFile" autocomplete="off" spellcheck="false" maxlength="120"><span class="note">.pdf</span></div></label>
     <div class="stats" id="stats"></div>
     <div class="tbl"><table class="t"><thead id="lapHead"></thead><tbody id="lapRows"></tbody><tfoot id="lapFoot"></tfoot></table></div>
   </section>
@@ -264,7 +276,7 @@ body.locked #login{display:block}
         <input id="importFile" type="file" accept=".json,application/json" hidden>
         <span id="resetZone"><button class="btn danger" data-act="reset-ask">Hapus semua data tutor</button></span>
       </div>
-      <p class="note">Data tersimpan di browser ini. Simpan cadangan secara rutin.</p><p class="note"><b>Versi aplikasi: v8 · 10 Nov 2026</b> (jenis tambahan diketik bebas)</p>
+      <p class="note">Data tersimpan di browser ini. Simpan cadangan secara rutin.</p><p class="note"><b>Versi aplikasi: v9 · 8 Des 2026</b> (lembar bulanan dan nama file laporan)</p>
     </div>
   </section>
 </main></div>
@@ -317,6 +329,7 @@ function load(){
 }
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
 let S=load(); let sel=null;
+S.sheets=S.sheets||{};S.aktif=S.aktif||{};
 if(!S.bersih){const del=S.tutor.filter(t=>/\(contoh\)\s*$/i.test(t.nama||"")).map(t=>t.id);S.tutor=S.tutor.filter(t=>!del.includes(t.id));Object.values(S.rec||{}).forEach(m=>del.forEach(id=>delete m[id]));S.bersih=true;save();}
 const I=k=>(S.istilah&&S.istilah[k])||IST_DEF[k];
 
@@ -325,6 +338,15 @@ const num=n=>Math.round(n||0).toLocaleString("id-ID");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const periodText=()=>BULAN[S.settings.bulan-1]+" "+S.settings.tahun;
 const pk=()=>`${S.settings.tahun}-${pad(S.settings.bulan)}`;
+/* lembar: satu bulan bisa punya beberapa lembar laporan. Lembar "main" memakai data lama (kunci bulan saja). */
+const MAIN="main";
+function sheetsOf(){S.sheets=S.sheets||{};const p=pk();if(!S.sheets[p]||!S.sheets[p].length)S.sheets[p]=[{id:MAIN,name:"Utama",file:""}];return S.sheets[p];}
+function curSheet(){const L=sheetsOf();S.aktif=S.aktif||{};let s=L.find(x=>x.id===S.aktif[pk()]);if(!s){s=L[0];S.aktif[pk()]=s.id;}return s;}
+const rk=()=>{const s=curSheet();return s.id===MAIN?pk():pk()+"#"+s.id;};
+const periodSheet=()=>periodText()+(sheetsOf().length>1?" · "+curSheet().name:"");
+const fileKey=()=>pk()+(curSheet().id===MAIN?"":"_"+slug(curSheet().name));
+const defLap=()=>`Laporan_Keuangan_${I("gaji")}_${fileKey()}`;
+const safeName=(v,def)=>{let n=String(v||"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"").replace(/\s+/g," ").trim().replace(/\.pdf$/i,"").trim();if(!n)n=def;return n.slice(0,120)+".pdf";};
 function terbilang(n){
   n=Math.floor(Math.abs(n));
   const s=["","satu","dua","tiga","empat","lima","enam","tujuh","delapan","sembilan","sepuluh","sebelas"];
@@ -334,20 +356,22 @@ function terbilang(n){
 
 /* data per bulan: jika bulan baru, tambahan disalin dari bulan sebelumnya, total ngajar mulai 0 */
 function ensureMonth(){
-  const p=pk();S.rec=S.rec||{};const cur=S.rec[p]||(S.rec[p]={});
-  const prevKeys=Object.keys(S.rec).filter(k=>k<p).sort();
+  const p=pk(),rkey=rk();S.rec=S.rec||{};const cur=S.rec[rkey]||(S.rec[rkey]={});
+  const prevKeys=curSheet().id===MAIN?Object.keys(S.rec).filter(k=>k<p&&k.indexOf("#")<0).sort():[];
   S.tutor.forEach(t=>{if(cur[t.id])return;let src=null;for(let i=prevKeys.length-1;i>=0&&!src;i--)src=S.rec[prevKeys[i]][t.id];
     cur[t.id]={ngajar:0,items:src?src.items.map(x=>Object.assign({},x,{id:uid()})):[]};});
 }
-const R=t=>S.rec[pk()][t.id];
+const R=t=>S.rec[rk()][t.id];
+const kosong=t=>{const r=R(t);return !(+r.ngajar)&&!(r.items||[]).some(i=>+i.nominal);};
+const TT=()=>S.tutor.filter(t=>!kosong(t));
 function calc(t){const r=R(t),honor=(+t.tarif||0)*(+r.ngajar||0);
   const plus=r.items.filter(i=>!i.minus&&+i.nominal),minus=r.items.filter(i=>i.minus&&+i.nominal);
   const sp=plus.reduce((a,i)=>a+(+i.nominal),0),sm=minus.reduce((a,i)=>a+(+i.nominal),0);
   return {tarif:+t.tarif||0,ngajar:+r.ngajar||0,honor,plus,minus,sp,sm,total:honor+sp-sm};}
-function totals(){return S.tutor.reduce((z,t)=>{const c=calc(t);z.ngajar+=c.ngajar;z.honor+=c.honor;z.sp+=c.sp;z.sm+=c.sm;z.total+=c.total;return z;},{ngajar:0,honor:0,sp:0,sm:0,total:0});}
+function totals(){return TT().reduce((z,t)=>{const c=calc(t);z.ngajar+=c.ngajar;z.honor+=c.honor;z.sp+=c.sp;z.sm+=c.sm;z.total+=c.total;return z;},{ngajar:0,honor:0,sp:0,sm:0,total:0});}
 function waNum(t){let d=String(t.wa||"").replace(/\D/g,"");if(d.startsWith("0"))d="62"+d.slice(1);else if(d.startsWith("8"))d="62"+d;return d.length>=10?d:"";}
 function waText(t){const c=calc(t),g=I("gaji");
-  return [`Assalamu'alaikum ${t.nama},`,``,`Berikut slip ${g.toLowerCase()} *${periodText()}* dari ${LEMBAGA.nama}:`,``,
+  return [`Assalamu'alaikum ${t.nama},`,``,`Berikut slip ${g.toLowerCase()} *${periodSheet()}* dari ${LEMBAGA.nama}:`,``,
     `${rp(c.tarif)} × ${num(c.ngajar)} ${I("satuan")} = ${rp(c.honor)}`,...c.plus.map(i=>`+ ${label(i)} = ${rp(i.nominal)}`),...c.minus.map(i=>`- ${label(i)} = ${rp(i.nominal)}`),
     ``,`*Total ${g.toLowerCase()}: ${rp(c.total)}*`,`(${terbilang(c.total)})`,...((R(t).catatan||"").trim()?[``,`*Catatan:*`,R(t).catatan.trim()]:[]),``,`Jazakumullahu khairan.`,`Mudir ${LEMBAGA.nama}`,LEMBAGA.mudir].join("\n");}
 const pvTxt=i=>`${num(i.jam)} ${I("satuan")} × ${rp(i.perjam)}`;
@@ -367,7 +391,33 @@ function renderHeader(){
 }
 function listHTML(){
   if(!S.tutor.length)return `<p class="empty">Belum ada ${esc(I("orang").toLowerCase())}.</p>`;
-  return S.tutor.map(t=>`<button data-pick="${t.id}" aria-current="${t.id===sel}"><span><b>${esc(t.nama||"(tanpa nama)")}</b><span class="s">${num(calc(t).ngajar)} ${esc(I("satuan"))} × ${num(t.tarif)}</span></span><span class="amt">${num(calc(t).total)}</span></button>`).join("");
+  return S.tutor.map(t=>`<button data-pick="${t.id}" aria-current="${t.id===sel}"${kosong(t)?' class="dim"':""}><span><b>${esc(t.nama||"(tanpa nama)")}</b><span class="s">${num(calc(t).ngajar)} ${esc(I("satuan"))} × ${num(t.tarif)}</span></span><span class="amt">${num(calc(t).total)}</span></button>`).join("");
+}
+let sheetUI=null;
+function renderSheetBar(){
+  const L=sheetsOf(),cs=curSheet();
+  const chips=L.map(x=>`<button class="lchip" data-sheet="${x.id}" aria-pressed="${x.id===cs.id}">${esc(x.name)}</button>`).join("");
+  let extra;
+  if(sheetUI==="add")extra=`<div class="row"><input id="shName" value="${esc("Lembar "+(L.length+1))}" maxlength="40" aria-label="Nama lembar baru" style="max-width:240px"><label class="shchk"><input type="checkbox" id="shCopy" checked> Salin isi dari lembar "${esc(cs.name)}"</label><button class="btn sm primary" data-act="sh-add-yes">Buat lembar</button><button class="btn sm" data-act="sh-cancel">Batal</button></div>`;
+  else if(sheetUI==="rename")extra=`<div class="row"><input id="shName" value="${esc(cs.name)}" maxlength="40" aria-label="Nama lembar" style="max-width:240px"><button class="btn sm primary" data-act="sh-rename-yes">Simpan nama</button><button class="btn sm" data-act="sh-cancel">Batal</button></div>`;
+  else if(sheetUI==="del")extra=`<div class="row"><span class="confirm">Hapus lembar "${esc(cs.name)}" beserta isinya? <button class="btn sm danger" data-act="sh-del-yes">Ya, hapus</button><button class="btn sm" data-act="sh-cancel">Batal</button></span></div>`;
+  else extra=`<div class="row"><button class="btn sm" data-act="sh-add">+ Lembar baru</button><button class="btn sm" data-act="sh-rename">Ganti nama lembar</button>${L.length>1?`<button class="btn sm danger" data-act="sh-del">Hapus lembar</button>`:""}</div>`;
+  $("#sheetBar").innerHTML=`<div class="row between"><h3>Lembar · ${periodText()}</h3><span class="note">Satu bulan bisa punya beberapa lembar laporan terpisah.</span></div><div class="chips" role="group" aria-label="Pilih lembar">${chips}</div>${extra}`;
+  if(sheetUI){const x=$("#shName");if(x){x.focus();x.select();}}
+}
+function sheetAct(a){
+  const L=sheetsOf(),cs=curSheet();
+  if(a==="sh-add"||a==="sh-rename"||a==="sh-del"){sheetUI=a.slice(3);renderSheetBar();return;}
+  if(a==="sh-cancel"){sheetUI=null;renderSheetBar();return;}
+  if(a==="sh-add-yes"){
+    const name=(($("#shName").value||"").trim()||("Lembar "+(L.length+1))).slice(0,40),copy=$("#shCopy").checked,base=rk();
+    const ns={id:uid(),name,file:""};L.push(ns);const nk=pk()+"#"+ns.id;S.rec[nk]={};
+    S.tutor.forEach(t=>{const src=S.rec[base]&&S.rec[base][t.id];
+      S.rec[nk][t.id]=copy&&src?{ngajar:src.ngajar,items:(src.items||[]).map(x=>Object.assign({},x,{id:uid()})),catatan:src.catatan||""}:{ngajar:0,items:[]};});
+    S.aktif[pk()]=ns.id;sheetUI=null;save();renderAll();toast("Lembar \""+name+"\" dibuat.");return;
+  }
+  if(a==="sh-rename-yes"){const n=(($("#shName").value||"").trim()).slice(0,40);if(n)cs.name=n;sheetUI=null;save();renderAll();return;}
+  if(a==="sh-del-yes"){if(L.length<2)return;delete S.rec[rk()];S.sheets[pk()]=L.filter(x=>x!==cs);S.aktif[pk()]=S.sheets[pk()][0].id;sheetUI=null;save();renderAll();toast("Lembar dihapus.");return;}
 }
 function renderLists(){$("#list1").innerHTML=listHTML();$("#list2").innerHTML=listHTML();}
 const curT=()=>S.tutor.find(t=>t.id===sel);
@@ -411,21 +461,21 @@ function renderCalc(){
     `;
 }
 function slipHTML(t){const c=calc(t),st=S.settings;
-  return `<div class="paper"><div class="ph"><div style="display:flex;gap:9px;align-items:center"><img src="${LOGO_PNG}" alt="" style="height:40px;width:auto"><div><b>${esc(LEMBAGA.nama.toUpperCase())}</b><small>${esc(LEMBAGA.alamat)}</small></div></div><div style="text-align:right"><b>SLIP ${esc(I("gaji").toUpperCase())}</b><small>${periodText()}</small></div></div>
+  return `<div class="paper"><div class="ph"><div style="display:flex;gap:9px;align-items:center"><img src="${LOGO_PNG}" alt="" style="height:40px;width:auto"><div><b>${esc(LEMBAGA.nama.toUpperCase())}</b><small>${esc(LEMBAGA.alamat)}</small></div></div><div style="text-align:right"><b>SLIP ${esc(I("gaji").toUpperCase())}</b><small>${periodSheet()}</small></div></div>
     <div><b>${esc(t.nama)}</b>${t.jabatan?` · <span style="color:var(--muted)">${esc(t.jabatan)}</span>`:""}</div>
     <table><tr><td>${rp(c.tarif)} × ${num(c.ngajar)} ${esc(I("satuan"))}</td><td>${num(c.honor)}</td></tr>
     ${c.plus.map(i=>`<tr><td>${esc(label(i))}</td><td>${num(i.nominal)}</td></tr>`).join("")}
     ${c.minus.map(i=>`<tr><td style="color:var(--neg)">${esc(label(i))}</td><td style="color:var(--neg)">(${num(i.nominal)})</td></tr>`).join("")}</table>
     <div class="bar"><span>TOTAL ${esc(I("gaji").toUpperCase())}</span><span>${rp(c.total)}</span></div><em>Terbilang: ${terbilang(c.total)}</em>${R(t).catatan&&R(t).catatan.trim()?`<div class="cat"><b>Catatan:</b> ${esc(R(t).catatan.trim())}</div>`:""}<div class="sig"><span>Penerima,<b>${esc(t.nama)}</b></span><span class="mud">Mengetahui, Mudir<img class="stp" src="${STEMPEL}" alt="Stempel"><b>${esc(LEMBAGA.mudir)}</b></span></div></div>`;}
-function slipTop(t){return `<div class="row between"><div><h2>Slip ${esc(I("gaji"))}</h2><p class="sub">${esc(t.nama)} · ${periodText()} · ukuran A5 landscape</p></div><div class="row"><button class="btn" data-act="pdf-one">Unduh slip PDF</button>${waNum(t)?`<a class="btn wa" href="https://wa.me/${waNum(t)}?text=${encodeURIComponent(waText(t))}" target="_blank" rel="noopener">Kirim via WhatsApp</a>`:`<button class="btn" data-act="to-hitung">Isi No. WhatsApp dulu</button>`}</div></div>
+function slipTop(t){return `<div class="row between"><div><h2>Slip ${esc(I("gaji"))}</h2><p class="sub">${esc(t.nama)} · ${periodSheet()} · ukuran A5 landscape</p></div><div class="row"><button class="btn" data-act="pdf-one">Unduh slip PDF</button>${waNum(t)?`<a class="btn wa" href="https://wa.me/${waNum(t)}?text=${encodeURIComponent(waText(t))}" target="_blank" rel="noopener">Kirim via WhatsApp</a>`:`<button class="btn" data-act="to-hitung">Isi No. WhatsApp dulu</button>`}</div></div>
   ${waNum(t)?`<p class="note">Tombol WhatsApp membuka chat ke <b>+${waNum(t)}</b> dengan rincian slip sudah tertulis. Untuk melampirkan file PDF, unduh slip dulu lalu lampirkan di chat WhatsApp.</p>`:""}`;}
 function renderSlip(){
   const t=curT(),P=$("#slipPanel");
   if(!t){P.innerHTML=`<p class="empty">Pilih nama untuk melihat slip ${esc(I("gaji").toLowerCase())}.</p>`;return;}
   const cat=$("#f_cat");
-  if(cat&&cat.dataset.tid===t.id+"|"+pk()&&document.activeElement===cat){$("#slipTop").innerHTML=slipTop(t);$("#slipBody").innerHTML=slipHTML(t);return;}
+  if(cat&&cat.dataset.tid===t.id+"|"+rk()&&document.activeElement===cat){$("#slipTop").innerHTML=slipTop(t);$("#slipBody").innerHTML=slipHTML(t);return;}
   P.innerHTML=`<div id="slipTop">${slipTop(t)}</div>
-  <label class="field"><span>Catatan / masukan untuk ${esc(I("orang").toLowerCase())} (opsional, ikut tercetak di slip)</span><textarea id="f_cat" data-tid="${t.id}|${pk()}" maxlength="400" rows="3" placeholder="Contoh: Jazakallah atas kedisiplinannya. Mohon persiapan materi lebih awal.">${esc(R(t).catatan||"")}</textarea></label>
+  <label class="field"><span>Catatan / masukan untuk ${esc(I("orang").toLowerCase())} (opsional, ikut tercetak di slip)</span><textarea id="f_cat" data-tid="${t.id}|${rk()}" maxlength="400" rows="3" placeholder="Contoh: Jazakallah atas kedisiplinannya. Mohon persiapan materi lebih awal.">${esc(R(t).catatan||"")}</textarea></label>
   <div id="slipBody">${slipHTML(t)}</div>`;
 }
 /* kolom tambahan menyamping: urutan dari daftar jenis di Pengaturan, lalu jenis lain yang dipakai bulan ini */
@@ -433,27 +483,28 @@ const keyOf=s=>String(s||"").trim().toLowerCase();
 function lapCols(){
   const base=(S.jenis||[]).map(s=>s.trim()).filter(Boolean),map=new Map();
   base.forEach(l=>{if(keyOf(l)!=="potongan"&&!map.has(keyOf(l)))map.set(keyOf(l),{key:keyOf(l),label:l,base:true,tot:0});});
-  S.tutor.forEach(t=>calc(t).plus.forEach(i=>{const k=keyOf(i.jenis)||"lain-lain";if(!map.has(k))map.set(k,{key:k,label:i.jenis||"Lain-lain",base:false,tot:0});map.get(k).tot+=+i.nominal;}));
+  TT().forEach(t=>calc(t).plus.forEach(i=>{const k=keyOf(i.jenis)||"lain-lain";if(!map.has(k))map.set(k,{key:k,label:i.jenis||"Lain-lain",base:false,tot:0});map.get(k).tot+=+i.nominal;}));
   return [...map.values()].filter(c=>c.base||c.tot);
 }
 const catVal=(c,key)=>c.plus.filter(i=>(keyOf(i.jenis)||"lain-lain")===key).reduce((a,i)=>a+(+i.nominal),0);
 const PAL=[[216,228,188],[204,192,218],[183,222,232],[252,213,180],[196,189,151],[230,215,240],[217,222,219],[200,225,215]];
 function renderLap(){
   const z=totals(),o=I("orang"),C=lapCols(),hp=z.sm>0;
-  $("#lapSub").textContent=`${periodText()} · ${S.tutor.length} ${o.toLowerCase()}`;
-  $("#stats").innerHTML=[[`Jumlah ${o.toLowerCase()}`,S.tutor.length],[`${I("ngajar")}`,num(z.ngajar)+" "+I("satuan")],[`Total ${I("gaji").toLowerCase()}`,rp(z.total),"main"]].map(([l,v,c])=>`<div class="stat ${c||""}"><small>${esc(l)}</small><b>${v}</b></div>`).join("");
+  const lf=$("#lapFile");lf.placeholder=defLap()+".pdf";if(document.activeElement!==lf)lf.value=curSheet().file||"";
+  $("#lapSub").textContent=`${periodSheet()} · ${TT().length} ${o.toLowerCase()}`;
+  $("#stats").innerHTML=[[`Jumlah ${o.toLowerCase()}`,TT().length],[`${I("ngajar")}`,num(z.ngajar)+" "+I("satuan")],[`Total ${I("gaji").toLowerCase()}`,rp(z.total),"main"]].map(([l,v,c])=>`<div class="stat ${c||""}"><small>${esc(l)}</small><b>${v}</b></div>`).join("");
   $("#lapHead").innerHTML=`<tr><th>No</th><th>Nama</th><th class="n">${esc(I("tarif"))}</th><th class="n">${esc(I("ngajar"))}</th><th class="n">Jumlah</th>${C.map((c,i)=>`<th class="n" style="box-shadow:inset 0 -4px 0 rgb(${PAL[i%PAL.length].join(",")})">${esc(c.label)}</th>`).join("")}${hp?`<th class="n">Potongan</th>`:""}<th class="n">Total ${esc(I("gaji").toLowerCase())}</th></tr>`;
-  if(!S.tutor.length){$("#lapRows").innerHTML=`<tr><td colspan="${7+C.length}" class="empty">Belum ada data.</td></tr>`;$("#lapFoot").innerHTML="";return;}
-  $("#lapRows").innerHTML=S.tutor.map((t,i)=>{const c=calc(t);
+  if(!TT().length){$("#lapRows").innerHTML=`<tr><td colspan="${7+C.length}" class="empty">Belum ada data.</td></tr>`;$("#lapFoot").innerHTML="";return;}
+  $("#lapRows").innerHTML=TT().map((t,i)=>{const c=calc(t);
     return `<tr><td>${i+1}</td><td><b>${esc(t.nama)}</b></td><td class="n">${num(c.tarif)}</td><td class="n">${num(c.ngajar)}</td><td class="n">${num(c.honor)}</td>${C.map(k=>{const v=catVal(c,k.key);return `<td class="n">${v?num(v):'<span style="color:var(--muted)">0</span>'}</td>`;}).join("")}${hp?`<td class="n" style="color:var(--neg)">${c.sm?"−"+num(c.sm):"0"}</td>`:""}<td class="n tot">${num(c.total)}</td></tr>`;}).join("");
-  $("#lapFoot").innerHTML=`<tr><td></td><td>Total</td><td></td><td class="n">${num(z.ngajar)}</td><td class="n">${num(z.honor)}</td>${C.map(k=>`<td class="n">${num(S.tutor.reduce((a,t)=>a+catVal(calc(t),k.key),0))}</td>`).join("")}${hp?`<td class="n">${num(z.sm)}</td>`:""}<td class="n">${num(z.total)}</td></tr>`;
+  $("#lapFoot").innerHTML=`<tr><td></td><td>Total</td><td></td><td class="n">${num(z.ngajar)}</td><td class="n">${num(z.honor)}</td>${C.map(k=>`<td class="n">${num(TT().reduce((a,t)=>a+catVal(calc(t),k.key),0))}</td>`).join("")}${hp?`<td class="n">${num(z.sm)}</td>`:""}<td class="n">${num(z.total)}</td></tr>`;
 }
 function renderAtur(){
   document.querySelectorAll("[data-set]").forEach(el=>{if(document.activeElement!==el)el.value=S.settings[el.dataset.set]??"";});
   if(!document.activeElement||!document.activeElement.dataset.ist)$("#istilahFields").innerHTML=Object.keys(IST_DEF).map(k=>`<label class="field"><span>${IST_LBL[k]}</span><input id="is_${k}" data-ist="${k}" value="${esc(I(k))}" placeholder="${esc(IST_DEF[k])}"></label>`).join("");
   const j=$("#i_jenis");if(document.activeElement!==j)j.value=(S.jenis||[]).join("\n");
 }
-function renderAll(){ensureMonth();if(sel&&!curT())sel=null;renderHeader();renderLists();renderCalc();renderSlip();renderLap();renderAtur();}
+function renderAll(){ensureMonth();if(sel&&!curT())sel=null;renderHeader();renderSheetBar();renderLists();renderCalc();renderSlip();renderLap();renderAtur();}
 function refresh(){save();renderLists();renderLap();const b=$("#calcBox"),t=curT();if(b&&t)b.innerHTML=calcBox(t);renderSlip();}
 
 /* ---------- PDF ---------- */
@@ -479,7 +530,7 @@ function head(doc,m,title,sub,big){const st=S.settings,W=doc.internal.pageSize.g
 // Slip A5 landscape
 function slipPage(doc,t){
   const c=calc(t),st=S.settings,W=210,m=10;
-  let y=head(doc,m,"SLIP "+I("gaji").toUpperCase(),"Periode "+periodText(),false);
+  let y=head(doc,m,"SLIP "+I("gaji").toUpperCase(),"Periode "+periodSheet(),false);
   doc.autoTable({startY:y-1,theme:"plain",body:[["Nama",": "+(t.nama||"-"),I("tarif"),": "+rp(c.tarif)],["Jabatan",": "+(t.jabatan||"-"),I("ngajar"),`: ${num(c.ngajar)} ${I("satuan")}`]],
     styles:{fontSize:8.5,cellPadding:.6,textColor:INK},columnStyles:{0:{cellWidth:18,textColor:MUTE},1:{cellWidth:82,fontStyle:"bold"},2:{cellWidth:30,textColor:MUTE}},margin:{left:m,right:m}});
   const body=[[`${rp(c.tarif)} × ${num(c.ngajar)} ${I("satuan")}`,num(c.honor)],...c.plus.map(i=>[label(i),num(i.nominal)]),...c.minus.map(i=>[{content:label(i),styles:{textColor:RED}},{content:"("+num(i.nominal)+")",styles:{textColor:RED}}])];
@@ -497,16 +548,16 @@ function slipPage(doc,t){
   sign(doc,ys,m,[["Penerima,",t.nama],["Mengetahui, Mudir",LEMBAGA.mudir,true]],25);
 }
 function buildSlip(t){const d=newDoc("landscape","a5");slipPage(d,t);footer(d,10);return d;}
-function buildAllSlips(){const d=newDoc("landscape","a5");S.tutor.forEach((t,i)=>{if(i)d.addPage("a5","landscape");slipPage(d,t);});footer(d,10);return d;}
+function buildAllSlips(){const d=newDoc("landscape","a5");TT().forEach((t,i)=>{if(i)d.addPage("a5","landscape");slipPage(d,t);});footer(d,10);return d;}
 // Laporan keuangan A4 landscape, tambahan per kolom menyamping
 function buildLap(){
   const doc=newDoc("landscape","a4"),st=S.settings,z=totals(),m=14,W=297,C=lapCols(),hp=z.sm>0;
-  let y=head(doc,m,"LAPORAN KEUANGAN",`${I("gaji")} ${I("orang")} · ${periodText()}`,true);
-  doc.setFontSize(8.5);doc.setTextColor(...MUTE);doc.text(`Kepada: ${st.pusat||"-"}   ·   ${S.tutor.length} ${I("orang").toLowerCase()}   ·   ${I("ngajar").toLowerCase()} ${num(z.ngajar)} ${I("satuan")}`,m,y);y+=3;
+  let y=head(doc,m,"LAPORAN KEUANGAN",`${I("gaji")} ${I("orang")} · ${periodSheet()}`,true);
+  doc.setFontSize(8.5);doc.setTextColor(...MUTE);doc.text(`Kepada: ${st.pusat||"-"}   ·   ${TT().length} ${I("orang").toLowerCase()}   ·   ${I("ngajar").toLowerCase()} ${num(z.ngajar)} ${I("satuan")}`,m,y);y+=3;
   const hd=["No","Nama",I("tarif"),I("ngajar"),"Jumlah",...C.map(c=>c.label),...(hp?["Potongan"]:[]),`Total ${I("gaji").toLowerCase()}`];
   const hc=[null,null,null,[141,180,226],[230,184,183],...C.map((c,i)=>PAL[i%PAL.length]),...(hp?[[248,225,222]]:[]),[255,242,120]];
-  const body=S.tutor.map((t,i)=>{const c=calc(t);return [i+1,t.nama,num(c.tarif),num(c.ngajar),num(c.honor),...C.map(k=>num(catVal(c,k.key))),...(hp?[num(c.sm)]:[]),num(c.total)];});
-  const catTot=C.map(k=>S.tutor.reduce((a,t)=>a+catVal(calc(t),k.key),0));
+  const body=TT().map((t,i)=>{const c=calc(t);return [i+1,t.nama,num(c.tarif),num(c.ngajar),num(c.honor),...C.map(k=>num(catVal(c,k.key))),...(hp?[num(c.sm)]:[]),num(c.total)];});
+  const catTot=C.map(k=>TT().reduce((a,t)=>a+catVal(calc(t),k.key),0));
   const foot=["","TOTAL","",num(z.ngajar),num(z.honor),...catTot.map(num),...(hp?[num(z.sm)]:[]),num(z.total)];
   const last=hd.length-1,cs={0:{halign:"center",cellWidth:8},1:{cellWidth:46}};for(let i=2;i<=last;i++)cs[i]={halign:"right"};cs[last].fontStyle="bold";
   doc.autoTable({startY:y,head:[hd],body,foot:[foot],theme:"grid",styles:{fontSize:8,cellPadding:1.7,lineColor:[180,190,184],textColor:INK,valign:"middle"},
@@ -537,13 +588,15 @@ const slug=s=>String(s||"x").replace(/[^A-Za-z0-9]+/g,"_").replace(/^_|_$/g,"").
 
 /* ---------- EVENTS ---------- */
 let tt;function toast(m){let el=$(".toast");if(!el){el=document.createElement("div");el.className="toast";el.setAttribute("role","status");document.body.appendChild(el);}el.textContent=m;el.hidden=false;clearTimeout(tt);tt=setTimeout(()=>el.hidden=true,3000);}
-function showTab(k){document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x.dataset.tab===k));["hitung","slip","lap","atur"].forEach(x=>$("#tab-"+x).hidden=x!==k);}
+function showTab(k){document.querySelectorAll("nav button").forEach(x=>x.setAttribute("aria-selected",x.dataset.tab===k));["hitung","slip","lap","atur"].forEach(x=>$("#tab-"+x).hidden=x!==k);$("#sheetBar").hidden=k==="atur";}
 const resetBtn=`<button class="btn danger" data-act="reset-ask">Hapus semua data tutor</button>`;
 document.addEventListener("click",e=>{
   const pick=e.target.closest("[data-pick]");if(pick){sel=pick.dataset.pick;renderLists();renderCalc();renderSlip();return;}
+  const shp=e.target.closest("[data-sheet]");if(shp){S.aktif[pk()]=shp.dataset.sheet;sheetUI=null;save();renderAll();return;}
   const b=e.target.closest("[data-act],[data-tab]");if(!b)return;
   if(b.dataset.tab)return showTab(b.dataset.tab);
   const a=b.dataset.act,t=curT();
+  if(a&&a.indexOf("sh-")===0)return sheetAct(a);
   if(a==="add"){const n={id:uid(),nama:"",jabatan:"",tarif:S.tutor[0]?S.tutor[0].tarif:25000};S.tutor.push(n);sel=n.id;ensureMonth();save();showTab("hitung");renderAll();$("#f_nama").focus();}
   else if(a==="add-item"){R(t).items.push({id:uid(),jenis:"",ket:"",nominal:0,minus:false});save();renderCalc();const q=document.querySelectorAll('#items [data-k="jenis"]');q[q.length-1].focus();}
   else if(a==="add-pv"){R(t).items.push({id:uid(),jenis:"Privat",ket:"",jam:0,perjam:0,nominal:0,minus:false,privat:true});save();renderCalc();const q=document.querySelectorAll('#items [data-k="jam"]');q[q.length-1].focus();}
@@ -554,16 +607,17 @@ document.addEventListener("click",e=>{
   else if(a==="del-yes"){S.tutor=S.tutor.filter(x=>x!==t);sel=null;save();renderAll();toast("Data dihapus.");}
   else if(a==="to-slip")showTab("slip");
   else if(a==="to-hitung"){showTab("hitung");const w=$("#f_wa");if(w)w.focus();}
-  else if(a==="pdf-one")deliver(buildSlip(t),`Slip_${I("gaji")}_${pk()}_${slug(t.nama)}.pdf`);
-  else if(a==="pdf-slips"){if(!S.tutor.length)return toast("Belum ada data.");deliver(buildAllSlips(),`Slip_${I("gaji")}_Semua_${pk()}.pdf`);}
-  else if(a==="pdf-lap"){if(!S.tutor.length)return toast("Belum ada data.");deliver(buildLap(),`Laporan_Keuangan_${I("gaji")}_${pk()}.pdf`);}
+  else if(a==="pdf-one")deliver(buildSlip(t),`Slip_${I("gaji")}_${fileKey()}_${slug(t.nama)}.pdf`);
+  else if(a==="pdf-slips"){if(!TT().length)return toast("Belum ada data yang terisi di lembar ini.");deliver(buildAllSlips(),`Slip_${I("gaji")}_Semua_${fileKey()}.pdf`);}
+  else if(a==="pdf-lap"){if(!TT().length)return toast("Belum ada data yang terisi di lembar ini.");deliver(buildLap(),safeName(curSheet().file,defLap()));}
   else if(a==="reset-ask")$("#resetZone").innerHTML=`<span class="confirm">Hapus semua tutor dan bisyaroh semua bulan? Tidak bisa dibatalkan. <button class="btn sm danger" data-act="reset-yes">Ya</button><button class="btn sm" data-act="reset-no">Batal</button></span>`;
   else if(a==="reset-no")$("#resetZone").innerHTML=resetBtn;
-  else if(a==="reset-yes"){S.tutor=[];S.rec={};S.bersih=true;sel=null;save();renderAll();$("#resetZone").innerHTML=resetBtn;toast("Semua data tutor dihapus.");}
+  else if(a==="reset-yes"){S.tutor=[];S.rec={};S.sheets={};S.aktif={};S.bersih=true;sel=null;save();renderAll();$("#resetZone").innerHTML=resetBtn;toast("Semua data tutor dihapus.");}
   else if(a==="export")deliver(JSON.stringify(S,null,2),`ALPay_cadangan_${pk()}.json`);
 });
 document.addEventListener("input",e=>{
   const el=e.target,d=el.dataset,t=curT();
+  if(el.id==="lapFile"){curSheet().file=el.value;save();return;}
   if(el.id==="f_cat"&&t){R(t).catatan=el.value;save();renderSlip();return;}
   if(el.id==="f_cat2"&&t){R(t).catatan=el.value;save();refresh();return;}
   if(d.t&&t){t[d.t]=d.t==="tarif"?(+el.value||0):el.value;refresh();if(d.t==="nama")$("#calcPanel h2").textContent=el.value||"(tanpa nama)";}
@@ -576,8 +630,9 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{if(e.target.id==="pMonth"){S.settings.bulan=+e.target.value;save();renderAll();}
   if(e.target.dataset&&e.target.dataset.ist)renderAtur();});
+document.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.id==="shName"){e.preventDefault();sheetAct(sheetUI==="add"?"sh-add-yes":"sh-rename-yes");}});
 $("#importFile").addEventListener("change",e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
-  r.onload=()=>{try{const d=JSON.parse(r.result);if(d.tutor&&d.settings)S=d;else if(d.guru&&d.settings)S=fromV4(d);else throw 0;sel=null;save();renderAll();toast("Data dipulihkan.");}catch(err){toast("File ini bukan cadangan ALPay.");}e.target.value="";};r.readAsText(f);});
+  r.onload=()=>{try{const d=JSON.parse(r.result);if(d.tutor&&d.settings)S=d;else if(d.guru&&d.settings)S=fromV4(d);else throw 0;S.sheets=S.sheets||{};S.aktif=S.aktif||{};sel=null;save();renderAll();toast("Data dipulihkan.");}catch(err){toast("File ini bukan cadangan ALPay.");}e.target.value="";};r.readAsText(f);});
 
 ensureMonth();sel=S.tutor[1]?S.tutor[1].id:(S.tutor[0]||{}).id||null;
 renderAll();
